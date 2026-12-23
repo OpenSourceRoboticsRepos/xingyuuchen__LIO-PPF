@@ -1,0 +1,12 @@
+<!-- The repository's launch files without RViz, with a switch for the kNN baseline. -->
+<launch>
+    <arg name="config" default="kitti.yaml"/>
+    <arg name="extra" default="$(dirname)/empty.yaml"/>
+    <arg name="ppf" default="true"/>
+    <rosparam file="$(find lio_sam)/config/$(arg config)" command="load"/>
+    <rosparam file="$(arg extra)" command="load"/>
+    <param name="lio_sam/is_extract_large_planes" type="bool" value="$(arg ppf)"/>
+    <include file="$(find lio_sam)/launch/include/module_loam.launch"/>
+    <include file="$(find lio_sam)/launch/include/module_robot_state_publisher.launch"/>
+    <include file="$(find lio_sam)/launch/include/module_navsat.launch"/>
+</launch>

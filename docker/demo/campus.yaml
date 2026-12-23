@@ -1,0 +1,5 @@
+# LIO-SAM README, "Sample datasets": settings for the campus and rotation bags.
+lio_sam:
+  imuTopic: "imu_correct"
+  extrinsicRot: [1, 0, 0, 0, 1, 0, 0, 0, 1]
+  extrinsicRPY: [1, 0, 0, 0, 1, 0, 0, 0, 1]

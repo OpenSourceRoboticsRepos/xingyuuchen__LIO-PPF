@@ -1,0 +1,45 @@
+diff --git a/include/reducible_vector.h b/include/reducible_vector.h
+index 9835057..d9790ef 100644
+--- a/include/reducible_vector.h
++++ b/include/reducible_vector.h
+@@ -21,9 +21,11 @@ class OmpReducibleVector {
+ #ifdef _OPENMP
+ //        DLOG_ASSERT(!is_master_vec_) << "Do not invoke FastPushBack on the master, "
+ //                                        "as the master vector is only for reduction.";
+-        // To ensure efficiency, we do not check capability,
+-        // it is the user's responsibility to ensure that no
+-        // array index out of bounds exception occurs.
++        // OpenMP may start fewer threads than requested, so that one thread
++        // gets more elements than expected: grow the buffer when it is full.
++        if (n_elements_ == static_cast<int>(vec_->size())) {
++            vec_->resize(2 * vec_->size() + 1);
++        }
+         vec_->operator[](n_elements_++) = element;
+ #else
+         // if omp is disabled, act like normal std::vector
+@@ -35,9 +37,11 @@ class OmpReducibleVector {
+ #ifdef _OPENMP
+ //        DLOG_ASSERT(!is_master_vec_) << "Do not invoke FastPushBack on the master, "
+ //                                        "as the master vector is only for reduction.";
+-        // To ensure efficiency, we do not check capability,
+-        // it is the user's responsibility to ensure that no
+-        // array index out of bounds exception occurs.
++        // OpenMP may start fewer threads than requested, so that one thread
++        // gets more elements than expected: grow the buffer when it is full.
++        if (n_elements_ == static_cast<int>(vec_->size())) {
++            vec_->resize(2 * vec_->size() + 1);
++        }
+         vec_->operator[](n_elements_++) = element;
+ #else
+         // if omp is disabled, act like normal std::vector
+@@ -84,10 +88,6 @@ void OmpReducibleVector<T>::ReductionMergeWith(OmpReducibleVector<T> &another) {
+ #endif
+     DLOG_ASSERT(is_master_vec_ && !another.is_master_vec_)
+         << "The master can only reduce with a non-master";
+-    LOG_ASSERT(another.n_elements_ <= another.capability_non_master_) <<
+-        "Array index out of bounds: (" << another.n_elements_ << " / " <<
+-        another.capability_non_master_ << ")!!";
+-    
+     another.vec_->resize(another.n_elements_);
+     
+     vec_->insert(vec_->end(), another.vec_->begin(), another.vec_->end());
