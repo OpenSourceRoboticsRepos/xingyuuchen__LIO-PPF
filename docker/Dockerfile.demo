@@ -1,0 +1,73 @@
+# LIO-PPF (IROS 2023) headless demo on ROS Noetic, CPU only.
+# LIO-SAM with plane pre-fitting (this repository) and Faster-LIO with the same
+# plane tracker (https://github.com/xingyuuchen/faster-lio-ppf), each run with
+# plane pre-fitting on (PPF) and off (kNN baseline, is_extract_large_planes: false).
+#
+#   docker build --progress=plain -f docker/Dockerfile.demo -t lio-ppf:demo .
+#   python3 docker/fetch_data.py <data>/kitti_raw 2011_09_26_drive_0084     # 0.73 GB
+#   docker run --rm -v <data>:/data lio-ppf:demo
+#
+# See docker/demo/run_demo.sh for the options (other KITTI drives, own bags).
+FROM ros:noetic-perception-focal
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# snapshots.ros.org (set in the base image) answers 403: use packages.ros.org.
+RUN rm -f /etc/apt/sources.list.d/ros1-snapshots.list \
+    && apt-get update && apt-get install -y --no-install-recommends curl ca-certificates gnupg \
+    && curl -fsSL --retry 5 https://raw.githubusercontent.com/ros/rosdistro/master/ros.key \
+       -o /usr/share/keyrings/ros-archive-keyring.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] http://packages.ros.org/ros/ubuntu focal main" \
+       > /etc/apt/sources.list.d/ros1-latest.list \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+        ros-noetic-robot-localization ros-noetic-robot-state-publisher ros-noetic-xacro \
+        ros-noetic-eigen-conversions ros-noetic-tf \
+        libgoogle-glog-dev libgflags-dev libyaml-cpp-dev libtbb-dev python3-pip git \
+    && rm -rf /var/lib/apt/lists/*
+
+# GTSAM 4.0, the release that LIO-SAM asks for, from the borglab PPA.
+RUN curl -fsSL --retry 5 "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x4545AE2E66D6266DA83C8DF9E67B3C12ACDAD9C5" \
+       | gpg --dearmor -o /usr/share/keyrings/borglab.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/borglab.gpg] https://ppa.launchpadcontent.net/borglab/gtsam-release-4.0/ubuntu focal main" \
+       > /etc/apt/sources.list.d/gtsam.list \
+    && apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends libgtsam-dev libgtsam-unstable-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip3 install --no-cache-dir evo==1.21.0 rosbags==0.9.16 pykitti==0.3.1 tqdm
+
+# LIO-SAM with PPF (this repository), sources unchanged.
+COPY docker/cmake /opt/demo/cmake
+COPY CMakeLists.txt package.xml /lio_ws/src/lio_sam/
+COPY config /lio_ws/src/lio_sam/config
+COPY include /lio_ws/src/lio_sam/include
+COPY launch /lio_ws/src/lio_sam/launch
+COPY msg /lio_ws/src/lio_sam/msg
+COPY srv /lio_ws/src/lio_sam/srv
+COPY src /lio_ws/src/lio_sam/src
+SHELL ["/bin/bash", "-c"]
+RUN source /opt/ros/noetic/setup.bash && cd /lio_ws \
+    && MAKEFLAGS=-j3 catkin_make -j3 -DCMAKE_MODULE_PATH=/opt/demo/cmake \
+         -DCMAKE_PROJECT_INCLUDE=/opt/demo/cmake/options.cmake
+
+# Faster-LIO with PPF. Its plane-tracker headers are symbolic links to the author's
+# home folder, so they are taken from this repository; the trajectory is
+# saved with absolute time stamps, for the evaluation. Its CMakeLists.txt sets gcc-9
+# before project(): without the same compiler on the command line, CMake
+# configures again and again without end.
+RUN git clone https://github.com/xingyuuchen/faster-lio-ppf.git /faster_ws/src/faster_lio \
+    && cd /faster_ws/src/faster_lio && git checkout -q deebd6c \
+    && for h in plane_tracker ransac reducible_vector sac_model sac_model_plane; do \
+         rm "include/$h.h" && cp "/lio_ws/src/lio_sam/include/$h.h" include/ || exit 1; done \
+    && sed -i 's/(p.header.stamp.toSec() - start_time)/p.header.stamp.toSec()/' src/laser_mapping.cc \
+    && source /opt/ros/noetic/setup.bash && cd /faster_ws \
+    && MAKEFLAGS=-j3 catkin_make -j3 -DCMAKE_C_COMPILER=/usr/bin/gcc-9 -DCMAKE_CXX_COMPILER=/usr/bin/g++-9
+
+COPY docker/demo /opt/demo
+RUN useradd -m lio && mkdir -p /out && chown lio:lio /out && chmod +x /opt/demo/run_demo.sh
+USER lio
+ENV OUT_DIR=/out
+CMD ["/opt/demo/run_demo.sh"]
